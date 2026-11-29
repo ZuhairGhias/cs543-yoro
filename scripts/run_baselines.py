@@ -19,7 +19,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from yoro.baselines import first_crop, majority_vote  # noqa: E402
-from yoro.dataset import load_icdar_tracks, split_by_video  # noqa: E402
+from yoro.dataset import list_video_ids, load_icdar_tracks  # noqa: E402
 from yoro.evaluation import evaluate  # noqa: E402
 from yoro.recognition import MODEL_NAME, load_model, recognize_crop  # noqa: E402
 
@@ -34,20 +34,21 @@ def main() -> None:
     parser.add_argument("--split-file", type=Path, default=Path("results/held_out_videos.json"))
     args = parser.parse_args()
 
-    tracks, references = load_icdar_tracks(args.dataset_root, args.split)
-    videos = sorted({t.video_id for t in tracks})
+    # Pick held-out IDs from manifest.json first, then decode only those videos.
+    videos = list_video_ids(args.dataset_root, args.split)
     held_out = (
-        [v.lower() for v in args.held_out_ids]
+        sorted(v.lower() for v in args.held_out_ids)
         if args.held_out_ids
         else videos[-args.held_out :]
     )
     unknown = set(held_out) - set(videos)
     if unknown:
         parser.error(f"Unknown video IDs: {sorted(unknown)}")
+    train_ids = [v for v in videos if v not in held_out]
 
-    train, _, test, test_refs = split_by_video(tracks, references, held_out)
+    test, test_refs = load_icdar_tracks(args.dataset_root, args.split, video_ids=held_out)
     crops = sum(len(t.crops) for t in test)
-    print(f"{args.split}: {len(videos)} videos, {len(tracks)} tracks")
+    print(f"{args.split}: {len(videos)} videos")
     print(f"Held-out: {len(held_out)} videos, {len(test)} tracks, {crops} crops")
     print(f"OCR model: {MODEL_NAME}")
 
@@ -57,7 +58,7 @@ def main() -> None:
             {
                 "split": args.split,
                 "held_out_video_ids": held_out,
-                "train_video_ids": sorted({t.video_id for t in train}),
+                "train_video_ids": train_ids,
             },
             indent=2,
         )
