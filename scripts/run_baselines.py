@@ -11,63 +11,89 @@ whole team evaluates every policy on the same tracks.
 """
 
 import argparse
+from functools import partial
 import json
 from pathlib import Path
 import sys
 import time
+
+import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from yoro.baselines import first_crop, majority_vote  # noqa: E402
 from yoro.dataset import load_icdar_tracks, split_by_video  # noqa: E402
 from yoro.evaluation import evaluate  # noqa: E402
+from yoro.quality import recognize_once
+from yoro.student import load_student
 from yoro.recognition import MODEL_NAME, load_model, recognize_crop  # noqa: E402
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dataset-root", type=Path, default=Path("data/icdar2015-video"))
-    parser.add_argument("--split", default="train")
+    parser.add_argument("--split", help="dataset split (default: train)")
+    parser.add_argument("--student-checkpoint", type=Path,
+                        help="also evaluate the student on its saved held-out videos")
     group = parser.add_mutually_exclusive_group()
-    group.add_argument("--held-out", type=int, default=5, help="number of held-out videos")
+    group.add_argument("--held-out", type=int, help="number of held-out videos (default: 5)")
     group.add_argument("--held-out-ids", nargs="+", help="explicit held-out video IDs")
     parser.add_argument("--split-file", type=Path, default=Path("results/held_out_videos.json"))
     args = parser.parse_args()
 
-    tracks, references = load_icdar_tracks(args.dataset_root, args.split)
-    videos = sorted({t.video_id for t in tracks})
-    held_out = (
-        [v.lower() for v in args.held_out_ids]
-        if args.held_out_ids
-        else videos[-args.held_out :]
-    )
-    unknown = set(held_out) - set(videos)
-    if unknown:
-        parser.error(f"Unknown video IDs: {sorted(unknown)}")
-
-    train, _, test, test_refs = split_by_video(tracks, references, held_out)
-    crops = sum(len(t.crops) for t in test)
-    print(f"{args.split}: {len(videos)} videos, {len(tracks)} tracks")
-    print(f"Held-out: {len(held_out)} videos, {len(test)} tracks, {crops} crops")
-    print(f"OCR model: {MODEL_NAME}")
-
-    args.split_file.parent.mkdir(parents=True, exist_ok=True)
-    args.split_file.write_text(
-        json.dumps(
-            {
-                "split": args.split,
-                "held_out_video_ids": held_out,
-                "train_video_ids": sorted({t.video_id for t in train}),
-            },
-            indent=2,
+    policies = [("First crop", first_crop), ("Majority vote", majority_vote)]
+    if args.student_checkpoint:
+        if args.held_out is not None or args.held_out_ids:
+            parser.error("The checkpoint already specifies its held-out videos")
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        student, split = load_student(args.student_checkpoint, device)
+        split_name = split["split"]
+        if args.split and args.split != split_name:
+            parser.error(f"The checkpoint was trained with dataset split {split_name}")
+        held_out = split["held_out_video_ids"]
+        test, test_refs = load_icdar_tracks(args.dataset_root, split_name, video_ids=held_out)
+        missing = set(held_out) - {track.video_id for track in test}
+        if missing:
+            parser.error(f"No evaluable tracks for held-out videos: {sorted(missing)}")
+        policies.append(("Student recognize-once", partial(recognize_once, score=student.score)))
+    else:
+        split_name = args.split or "train"
+        count = args.held_out if args.held_out is not None else 5
+        if count < 1:
+            parser.error("--held-out must be positive")
+        tracks, references = load_icdar_tracks(args.dataset_root, split_name)
+        videos = sorted({t.video_id for t in tracks})
+        held_out = (
+            [v.lower() for v in args.held_out_ids]
+            if args.held_out_ids
+            else videos[-count:]
         )
-        + "\n"
-    )
-    print(f"Saved the video split to {args.split_file}")
+        unknown = set(held_out) - set(videos)
+        if unknown:
+            parser.error(f"Unknown video IDs: {sorted(unknown)}")
+
+        train, _, test, test_refs = split_by_video(tracks, references, held_out)
+        args.split_file.parent.mkdir(parents=True, exist_ok=True)
+        args.split_file.write_text(
+            json.dumps(
+                {
+                    "split": split_name,
+                    "held_out_video_ids": held_out,
+                    "train_video_ids": sorted({t.video_id for t in train}),
+                },
+                indent=2,
+            )
+            + "\n"
+        )
+        print(f"Saved the video split to {args.split_file}")
+
+    crops = sum(len(t.crops) for t in test)
+    print(f"{split_name}: {len(held_out)} held-out videos, {len(test)} tracks, {crops} crops")
+    print(f"OCR model: {MODEL_NAME}")
 
     load_model()  # load weights before timing the policies
 
-    for name, policy in (("First crop", first_crop), ("Majority vote", majority_vote)):
+    for name, policy in policies:
         start = time.perf_counter()
         metrics = evaluate(test, test_refs, recognize_crop, policy)
         seconds = time.perf_counter() - start
