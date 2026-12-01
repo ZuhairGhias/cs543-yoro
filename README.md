@@ -57,6 +57,24 @@ The starter evaluator compares words after normalizing case and whitespace.
 Majority voting ignores blank readings and breaks ties using the earliest
 reading. Report which text normalization is used with the results.
 
+## Train and evaluate the student
+
+With labeled ICDAR data prepared under the training split, run the following
+from the repo root. The baseline command saves the held-out video IDs. The
+teacher command writes training labels for the remaining videos.
+
+```sh
+uv run --locked --extra ocr python scripts/run_baselines.py --split train --held-out 5
+uv run --locked --extra ocr python scripts/generate_teacher_targets.py
+uv run --locked --extra ocr python scripts/train_student.py
+uv run --locked --extra ocr python scripts/run_baselines.py --student-checkpoint checkpoints/student.pt
+```
+
+The student is a small CNN trained with mean squared error on teacher scores.
+It reads 32-by-100 grayscale crops. Its checkpoint records the video split.
+The last command evaluates all three policies on the checkpoint's held-out
+videos and includes student scoring in the measured runtime.
+
 ## Layout and references
 
 - [Team checklist](CHECKLIST.md)
