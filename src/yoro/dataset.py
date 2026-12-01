@@ -12,6 +12,7 @@ a transcription, a quality label, and four corner points.
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+import json
 from pathlib import Path
 import sys
 import xml.etree.ElementTree as ET
@@ -154,12 +155,17 @@ def load_icdar_tracks(
     *,
     video_ids: Sequence[str] | None = None,
     min_crops: int = 1,
+    include_dont_care: bool = True,
 ) -> tuple[tuple[TextTrack, ...], dict[TrackKey, str]]:
     """Load scorable word tracks and their reference transcripts.
 
-    Tracks whose words are all don't-care are dropped, and so are crops
-    marked don't-care inside a readable track. Crops keep source-frame
-    coordinates; ``frame_index`` is the XML frame ID.
+    Tracks whose words are all don't-care are dropped, because they have
+    no reference transcript. Inside a readable track, don't-care crops
+    (frames where the word is unreadable) are kept by default: a real
+    detector and tracker would also produce them, and the crop scorer
+    should learn to avoid them. Pass ``include_dont_care=False`` to drop
+    them. Crops keep source-frame coordinates; ``frame_index`` is the XML
+    frame ID. Pass ``video_ids`` to load only those videos.
     """
     split_dir = Path(dataset_root) / split
     annotation_dir = split_dir / "annotations"
@@ -188,18 +194,14 @@ def load_icdar_tracks(
         if not readable:
             continue
 
-        needed = {
-            a.frame_index
-            for _, anns in readable.values()
-            for a in anns
-            if a.transcription not in DONT_CARE
-        }
+        keep = lambda a: include_dont_care or a.transcription not in DONT_CARE
+        needed = {a.frame_index for _, anns in readable.values() for a in anns if keep(a)}
         frames = _read_frames(video_dir / f"{video_id}.mp4", needed)
 
         for track_id, (reference, anns) in sorted(readable.items()):
             crops = []
             for ann in sorted(anns, key=lambda a: a.frame_index):
-                if ann.transcription in DONT_CARE or ann.frame_index not in frames:
+                if not keep(ann) or ann.frame_index not in frames:
                     continue
                 image = rectify_crop(frames[ann.frame_index], ann.corners)
                 if image is None:
@@ -212,6 +214,20 @@ def load_icdar_tracks(
                 references[video_id, track_id] = reference
 
     return tuple(tracks), references
+
+
+def list_video_ids(dataset_root: Path, split: str) -> list[str]:
+    """Video IDs of a prepared split, from manifest.json without decoding video.
+
+    Falls back to the annotation filenames when the manifest is missing.
+    """
+    split_dir = Path(dataset_root) / split
+    manifest = split_dir / "manifest.json"
+    if manifest.is_file():
+        ids = json.loads(manifest.read_text(encoding="utf-8"))["video_ids"]
+    else:
+        ids = [p.stem for p in (split_dir / "annotations").glob("*.xml")]
+    return sorted(v.lower() for v in ids)
 
 
 def load_icdar_qualities(

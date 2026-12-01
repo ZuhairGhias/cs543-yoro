@@ -1,13 +1,13 @@
-"""Run first-crop OCR and majority voting on held-out ICDAR 2015 video tracks.
+"""Run OCR baselines and optionally evaluate a student crop scorer.
 
 Example::
 
     uv run --locked --extra ocr python scripts/run_baselines.py \
         --dataset-root data/icdar2015-video --split train --held-out 5
 
-Held-out videos are the last N video IDs in sorted order unless they are
-listed with --held-out-ids. The chosen IDs are written to a JSON file so the
-whole team evaluates every policy on the same tracks.
+Without a checkpoint, held-out videos are the last N video IDs in sorted order
+unless listed with --held-out-ids. The chosen IDs are written to a JSON file.
+With a checkpoint, every policy uses that checkpoint's saved held-out videos.
 """
 
 import argparse
@@ -22,11 +22,11 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from yoro.baselines import first_crop, majority_vote  # noqa: E402
-from yoro.dataset import load_icdar_tracks, split_by_video  # noqa: E402
+from yoro.dataset import list_video_ids, load_icdar_tracks  # noqa: E402
 from yoro.evaluation import evaluate  # noqa: E402
-from yoro.quality import recognize_once
-from yoro.student import load_student
+from yoro.quality import recognize_once  # noqa: E402
 from yoro.recognition import MODEL_NAME, load_model, recognize_crop  # noqa: E402
+from yoro.student import load_student  # noqa: E402
 
 
 def main() -> None:
@@ -61,10 +61,9 @@ def main() -> None:
         count = args.held_out if args.held_out is not None else 5
         if count < 1:
             parser.error("--held-out must be positive")
-        tracks, references = load_icdar_tracks(args.dataset_root, split_name)
-        videos = sorted({t.video_id for t in tracks})
+        videos = list_video_ids(args.dataset_root, split_name)
         held_out = (
-            [v.lower() for v in args.held_out_ids]
+            sorted(v.lower() for v in args.held_out_ids)
             if args.held_out_ids
             else videos[-count:]
         )
@@ -72,14 +71,14 @@ def main() -> None:
         if unknown:
             parser.error(f"Unknown video IDs: {sorted(unknown)}")
 
-        train, _, test, test_refs = split_by_video(tracks, references, held_out)
+        test, test_refs = load_icdar_tracks(args.dataset_root, split_name, video_ids=held_out)
         args.split_file.parent.mkdir(parents=True, exist_ok=True)
         args.split_file.write_text(
             json.dumps(
                 {
                     "split": split_name,
                     "held_out_video_ids": held_out,
-                    "train_video_ids": sorted({t.video_id for t in train}),
+                    "train_video_ids": [v for v in videos if v not in held_out],
                 },
                 indent=2,
             )
