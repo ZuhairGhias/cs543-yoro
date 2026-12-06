@@ -14,8 +14,8 @@ uv sync --locked
 uv run --locked python -m yoro
 ```
 
-The demo uses synthetic tracks and a stub recognizer. You can also run it
-with `PYTHONPATH=src python3 -m yoro` on Python 3.10 or newer.
+The demo uses synthetic tracks and a stub recognizer. The tracker test can be
+run with `uv run pytest -q tests/test_tracking.py`.
 
 ## Prepare ICDAR 2015 Text in Videos
 

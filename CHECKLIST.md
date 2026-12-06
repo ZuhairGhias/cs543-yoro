@@ -2,9 +2,9 @@
 
 ## Grant Zhao
 
-- [ ] Connect EAST in `src/yoro/detection.py` and return quadrilaterals
+- [x] Connect EAST in `src/yoro/detection.py` and return quadrilaterals
   in source frame coordinates.
-- [ ] Implement appearance matching and Hungarian association in
+- [x] Implement appearance matching and Hungarian association in
   `src/yoro/tracking.py`. Test with annotated boxes and crops before
   connecting EAST detections.
 

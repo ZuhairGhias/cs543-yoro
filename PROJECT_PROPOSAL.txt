@@ -1,0 +1,102 @@
+CS 543 YORO PROJECT: PROBLEM AND PROGRESS
+
+1. Problem, proposed work, and goals
+
+The project explores how to read text in video efficiently. A word can appear
+in many consecutive frames, but sending every crop to an OCR recognizer uses
+unnecessary calls. The broader goal is to form reliable tracks of the same
+word across frames, then use those tracks to compare reading one selected
+crop with reading every crop or combining several readings.
+
+The proposed pipeline is:
+1. Detect word-shaped regions in video frames.
+2. Convert each region into an upright word crop.
+3. Link crops from nearby frames into text tracks.
+4. Eventually pass the tracks to an OCR recognizer and compare recognition
+   policies on videos held out by video, not by frame.
+
+Minimum goal: run text detection and tracking on at least one ICDAR video,
+produce a rendered video with track IDs, and report basic tracking behavior.
+Where XML annotations are available, compare detections or predicted tracks
+with the annotations.
+
+Maximum goal: prepare a video-level train/validation/test evaluation; connect
+a recognizer and crop-quality scorer; compare first-crop OCR, OCR on every
+crop with voting, and a one-crop selection policy using word accuracy and OCR
+calls per track. If time permits, evaluate the full detector-to-tracker
+pipeline and make an example output video.
+
+2. How I have approached it
+
+The project is organized as a Python package under src/yoro, with scripts,
+tests, and the ICDAR dataset kept separate.
+
+- Detection uses OpenCV's EAST DNN interface in src/yoro/detection.py. It
+  loads frozen_east_text_detection.pb from the project's models directory by
+  default, resizes inputs to dimensions suitable for EAST, and returns
+  quadrilaterals in source-frame coordinates.
+- Crop helpers in src/yoro/crops.py convert detected or annotated boxes into
+  rectified word crops.
+- Tracking in src/yoro/tracking.py extracts a simple grayscale and HSV
+  appearance descriptor, gates candidate matches using appearance and
+  movement, and uses SciPy's Hungarian assignment to associate crops across
+  frames. Tracks can survive a configured short detection gap.
+- scripts/run_east_tracking.py connects video decoding, EAST, crop creation,
+  tracking, optional XML comparison, and rendering annotated output videos.
+- scripts/eval_tracking.py evaluates tracking against ICDAR XML annotations.
+- tests/test_tracking.py checks synthetic moving words, track purity, and a
+  missed-frame case.
+
+The project includes ICDAR 2015 Text in Videos train and test clips. The
+training folder has XML track annotations; the test folder available here
+does not have matching XML files, so it can be used for visual inference but
+not the same XML-based tracking evaluation.
+
+Progress so far: the EAST model has been placed at
+models/frozen_east_text_detection.pb. The tracking and detection code and
+video-running scripts are in place, and the focused synthetic tracker tests
+have passed. The detector's conversion of simulated EAST results into boxes
+and crops was checked. Real-video EAST detection quality and tracking output
+still need to be evaluated; the model file being present does not by itself
+show that the detections are accurate.
+
+3. Changes to intentions
+
+The initial direction was to test tracking from annotated word boxes and
+build the recognition experiment around those clean tracks. I expanded the
+work to include EAST detection and an end-to-end video script so that the
+system can also be tried on videos without XML annotations, including the
+available test clips.
+
+The project now treats detector-generated tracks as an end-to-end or stretch
+evaluation, distinct from measuring the tracker on ground-truth boxes. This
+distinction matters: poor end-to-end results could come from missed or
+inaccurate detections as well as from association errors.
+
+4. What might go wrong
+
+- EAST may miss small, blurry, rotated, or low-contrast text, or produce
+  duplicate and incorrect boxes. The detector's recall and precision should
+  be checked against readable XML annotations before interpreting tracker
+  results.
+- The current grayscale/HSV appearance descriptor is a placeholder, not a
+  trained text re-identification model. Similar-looking words, changing
+  illumination, blur, scale, and viewpoint may cause track switches or
+  fragmentation.
+- The movement gate assumes a word does not move too far between observed
+  frames. Fast camera motion or long detection gaps may break tracks.
+- Video frame numbering and annotation IDs must stay aligned. A one-frame
+  offset would make visual and numeric comparisons misleading.
+- Processing an entire video and rendering it may take time and use memory;
+  the video script retains crops for tracking and frames when rendering.
+- The available test videos have no matching XML annotations in this
+  dataset copy, so successful execution or a rendered video is not a
+  quantitative accuracy result.
+- OCR and the learned crop-quality/selection policy are not yet integrated.
+  Until then, the project can demonstrate detection and tracking but cannot
+  report the final OCR accuracy-versus-call-count comparison.
+
+The realistic fallback is to validate the tracker first on annotated
+training videos, then demonstrate the detector and tracker visually on one
+video. The larger OCR and quality-scoring comparison can remain a stretch
+goal if model integration or runtime becomes a blocker.
