@@ -13,7 +13,7 @@ class RecognizeOnceTests(unittest.TestCase):
         def recognize(crop):
             recognized_frames.append(crop.box.frame_index)
             return fixture_ocr(crop)
-        
+
         prediction = recognize_once(
             track, recognize, score=lambda crop: scores[crop.box.frame_index]
         )

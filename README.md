@@ -4,6 +4,17 @@ Can one OCR call per text track approach the word accuracy of reading every
 crop? Start with annotated word tracks from ICDAR 2015 Text in Videos and
 use the same recognizer and held-out videos for all policies.
 
+[Animated examples and results](outputs/README.md) show how crop selection,
+majority voting and track fragmentation affect the final reading.
+
+## Run the tests
+
+The unit tests use the OCR dependencies and run without ICDAR data or model weights.
+
+```sh
+uv run --locked --extra ocr python -m unittest discover -s tests
+```
+
 ## Run the starter
 
 Use [uv](https://docs.astral.sh/uv/getting-started/installation/) from the
