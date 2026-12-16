@@ -10,6 +10,8 @@ dependencies = []
 # Real ICDAR data and pretrained OCR. Install with: uv sync --extra ocr
 ocr = [
     "numpy",
+    "scipy",
+    "pyclipper",
     "opencv-python",
     "pillow",
     "torch>=2.0",

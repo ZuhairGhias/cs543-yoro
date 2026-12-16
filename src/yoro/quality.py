@@ -1,15 +1,13 @@
 from .types import Recognizer, TextTrack, TrackPrediction, WordCrop
+from .baselines import normalize_text
+from collections.abc import Callable
 
 
-def score_crop(crop: WordCrop) -> float:
-    # TODO(Zuhair): Follow YORO section 3.3.1. Use decoder features
-    # from correctly recognized training crops to estimate teacher
-    # templates and generate similarity targets. Train a student
-    # that scores a crop without running the OCR decoder at inference.
-    raise NotImplementedError("Train and load the student quality scorer.")
+def recognize_once(track: TextTrack, recognize: Recognizer, *, score: Callable[[WordCrop], float],) -> TrackPrediction:
+    if not track.crops:
+        return TrackPrediction(text=None, ocr_calls=0)
 
-
-def recognize_once(track: TextTrack, recognize: Recognizer) -> TrackPrediction:
-    # TODO(Zuhair): Score the crops, select the best one, and call OCR
-    # once. Handle empty tracks using the same convention as the baselines.
-    raise NotImplementedError("Select the best crop before calling OCR.")
+    best_crop = max(track.crops, key=score)
+    result = recognize(best_crop)
+    text = normalize_text(result.text)
+    return TrackPrediction(text=text or None, ocr_calls=1)
