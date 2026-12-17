@@ -32,4 +32,3 @@ class TeacherTemplateTests(unittest.TestCase):
         targets = build_teacher_targets("AB", readings)
         np.testing.assert_allclose(targets[:2], [1.0, 0.6])
         self.assertIsNone(targets[2])
-

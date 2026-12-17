@@ -21,11 +21,15 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from yoro.baselines import first_crop, majority_vote  # noqa: E402
-from yoro.dataset import list_video_ids, load_icdar_tracks  # noqa: E402
-from yoro.evaluation import evaluate  # noqa: E402
+from yoro.baselines import first_crop, majority_vote, max_confidence  # noqa: E402
+from yoro.dataset import list_video_ids, load_icdar_qualities, load_icdar_tracks  # noqa: E402
+from yoro.evaluation import (  # noqa: E402
+    evaluate_with_predictions,
+    low_quality_tracks,
+    paper_test_tracks,
+)
 from yoro.quality import recognize_once  # noqa: E402
-from yoro.recognition import MODEL_NAME, load_model, recognize_crop  # noqa: E402
+from yoro.recognition import MODEL_NAME, load_model, recognize_crop, recognize_crops  # noqa: E402
 from yoro.student import load_student  # noqa: E402
 
 
@@ -39,9 +43,21 @@ def main() -> None:
     group.add_argument("--held-out", type=int, help="number of held-out videos (default: 5)")
     group.add_argument("--held-out-ids", nargs="+", help="explicit held-out video IDs")
     parser.add_argument("--split-file", type=Path, default=Path("results/held_out_videos.json"))
+    parser.add_argument("--policies", nargs="+", choices=("first", "vote", "pcw", "student"),
+                        help="run only these policies (default: all available)")
+    parser.add_argument("--predictions", type=Path,
+                        help="write every track's reading per policy to this JSON file")
+    parser.add_argument("--cache-ocr", action="store_true",
+                        help="read every held-out crop once in batches and reuse the readings "
+                             "across policies (same results and OCR-call counts; times then "
+                             "exclude OCR)")
     args = parser.parse_args()
 
-    policies = [("First crop", first_crop), ("Majority vote", majority_vote)]
+    policies = [
+        ("First crop", first_crop),
+        ("Majority vote (HFP)", majority_vote),
+        ("Max confidence (PCW)", max_confidence),
+    ]
     if args.student_checkpoint:
         if args.held_out is not None or args.held_out_ids:
             parser.error("The checkpoint already specifies its held-out videos")
@@ -86,21 +102,61 @@ def main() -> None:
         )
         print(f"Saved the video split to {args.split_file}")
 
+    if args.policies:
+        short = {"First crop": "first", "Majority vote (HFP)": "vote",
+                 "Max confidence (PCW)": "pcw", "Student recognize-once": "student"}
+        policies = [(n, p) for n, p in policies if short[n] in args.policies]
+
     crops = sum(len(t.crops) for t in test)
     print(f"{split_name}: {len(held_out)} held-out videos, {len(test)} tracks, {crops} crops")
     print(f"OCR model: {MODEL_NAME}")
 
     load_model()  # load weights before timing the policies
-
-    for name, policy in policies:
+    recognize = recognize_crop
+    if args.cache_ocr:
+        all_crops = [crop for track in test for crop in track.crops]
         start = time.perf_counter()
-        metrics = evaluate(test, test_refs, recognize_crop, policy)
-        seconds = time.perf_counter() - start
-        print(
-            f"{name}: word accuracy {metrics.word_accuracy:.1%} "
-            f"({metrics.track_count} tracks); OCR calls per track "
-            f"{metrics.ocr_calls_per_track:.1f}; {seconds:.1f} s"
-        )
+        cache = dict(zip(map(id, all_crops), recognize_crops(all_crops)))
+        print(f"Read {len(all_crops)} crops in batches in {time.perf_counter() - start:.1f} s")
+        recognize = lambda crop: cache[id(crop)]
+
+    qualities = load_icdar_qualities(args.dataset_root, split_name)
+    subsets = [("all held-out tracks", test)]
+    paper = paper_test_tracks(test, qualities)
+    if paper:
+        subsets.append(("tracks with >=2 quality labels (paper 5.3)", paper))
+    extreme = low_quality_tracks(paper or test, qualities)
+    if extreme:
+        subsets.append(("<=40% HIGH-quality crops (paper extreme test)", extreme))
+
+    dump = {}
+    for subset_name, subset in subsets:
+        print(f"\n== {subset_name}: {len(subset)} tracks ==")
+        for name, policy in policies:
+            start = time.perf_counter()
+            metrics, predictions = evaluate_with_predictions(
+                subset, test_refs, recognize, policy, qualities
+            )
+            seconds = time.perf_counter() - start
+            print(
+                f"{name}: word accuracy (RCR) {metrics.word_accuracy:.1%}; "
+                f"QSHR {metrics.qshr:.1%}; OCR calls per track "
+                f"{metrics.ocr_calls_per_track:.1f}; {seconds:.1f} s "
+                f"({1000 * seconds / len(subset):.0f} ms/track, scoring included)"
+            )
+            if subset is test:
+                dump[name] = {
+                    f"{v}/{t}": {
+                        "reference": test_refs[v, t],
+                        "prediction": p.text,
+                        "frame": p.selected.box.frame_index if p.selected else None,
+                    }
+                    for (v, t), p in predictions.items()
+                }
+    if args.predictions:
+        args.predictions.parent.mkdir(parents=True, exist_ok=True)
+        args.predictions.write_text(json.dumps(dump, indent=1) + "\n")
+        print(f"Saved per-track readings to {args.predictions}")
 
 
 if __name__ == "__main__":

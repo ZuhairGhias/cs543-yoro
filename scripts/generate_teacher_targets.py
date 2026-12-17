@@ -4,6 +4,8 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
 from yoro.dataset import load_icdar_tracks
 from yoro.recognition import recognize_with_features
 from yoro.teacher import build_teacher_targets

@@ -1,9 +1,11 @@
+import unittest
+
 import cv2
 import numpy as np
 
 from yoro.crops import crop_from_box
 from yoro.tracking import link_crops
-from yoro.types import TextBox, WordCrop
+from yoro.types import TextBox
 
 WORDS = {"a": "EXIT", "b": "OPEN", "c": "TAXI"}
 
@@ -23,24 +25,25 @@ def make_frame_crops(frame, rng):
     return [crop_from_box(canvas, b) for b in out], gt
 
 
-def test_links_annotated_boxes_into_three_clean_tracks():
-    rng = np.random.default_rng(0)
-    crops, gt = [], {}
-    for f in range(10):
-        c, g = make_frame_crops(f, rng)
-        crops += c
-        gt.update(g)
-    tracks = link_crops("v", crops)
-    assert len(tracks) == 3
-    for t in tracks:
-        ids = {gt[(c.box.frame_index, c.box.corners[0])] for c in t.crops}
-        assert len(ids) == 1 and len(t.crops) == 10
+class AppearanceTrackerTests(unittest.TestCase):
+    def test_links_annotated_boxes_into_three_clean_tracks(self):
+        rng = np.random.default_rng(0)
+        crops, gt = [], {}
+        for f in range(10):
+            c, g = make_frame_crops(f, rng)
+            crops += c
+            gt.update(g)
+        tracks = link_crops("v", crops)
+        assert len(tracks) == 3
+        for t in tracks:
+            ids = {gt[(c.box.frame_index, c.box.corners[0])] for c in t.crops}
+            assert len(ids) == 1 and len(t.crops) == 10
 
 
-def test_gap_and_empty():
-    assert link_crops("v", []) == ()
-    rng = np.random.default_rng(1)
-    crops = []
-    for f in (0, 1, 3, 4):  # frame 2 missed
-        crops += make_frame_crops(f, rng)[0]
-    assert len(link_crops("v", crops)) == 3
+    def test_gap_and_empty(self):
+        assert link_crops("v", []) == ()
+        rng = np.random.default_rng(1)
+        crops = []
+        for f in (0, 1, 3, 4):  # frame 2 missed
+            crops += make_frame_crops(f, rng)[0]
+        assert len(link_crops("v", crops)) == 3

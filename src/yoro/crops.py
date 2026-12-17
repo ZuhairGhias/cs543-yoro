@@ -7,12 +7,21 @@ from .types import Quadrilateral, TextBox, WordCrop
 
 
 def order_quad(points: np.ndarray) -> Quadrilateral:
-    """Order 4 points as top-left, top-right, bottom-right, bottom-left."""
-    pts = np.asarray(points, dtype=np.float32).reshape(4, 2)
-    s = pts.sum(axis=1)
-    d = np.diff(pts, axis=1).ravel()  # y - x
-    ordered = np.stack([pts[s.argmin()], pts[d.argmin()], pts[s.argmax()], pts[d.argmax()]])
-    return tuple((float(x), float(y)) for x, y in ordered)  # type: ignore[return-value]
+    """Order 4 points clockwise (image coordinates), starting at the top-left.
+
+    About half of the readable ICDAR 2015 video boxes list their corners
+    counter-clockwise, and a few list them in crossing order. Warping those
+    as given produces mirrored or transposed word crops, so every
+    quadrilateral is put in this order before it is rectified. Sorting by
+    angle around the centroid gives a simple clockwise polygon; the start is
+    the corner with the smallest x + y.
+    """
+    pts = np.asarray(points, dtype=np.float64).reshape(4, 2)
+    center = pts.mean(axis=0)
+    angles = np.arctan2(pts[:, 1] - center[1], pts[:, 0] - center[0])
+    pts = pts[np.argsort(angles, kind="stable")]  # increasing angle = clockwise, y down
+    pts = np.roll(pts, -int(np.argmin(pts.sum(axis=1))), axis=0)
+    return tuple((float(x), float(y)) for x, y in pts)  # type: ignore[return-value]
 
 
 def decode_image(data: bytes) -> np.ndarray:

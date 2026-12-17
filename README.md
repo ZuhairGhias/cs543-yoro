@@ -1,79 +1,97 @@
-# CS 543 YORO
+# CS 543: Recognize once or vote across frames?
 
-Can one OCR call per text track approach the word accuracy of reading every
-crop? Start with annotated word tracks from ICDAR 2015 Text in Videos and
-use the same recognizer and held-out videos for all policies.
+Group 2 reimplementation of the text recommender from *You Only Recognize
+Once* (YORO, Cheng et al., ACM MM 2019) on ICDAR 2015 Text in Videos. A small
+CNN scores every crop of a tracked word, and only the best-scored crop is sent
+to a fixed TRBA recognizer. It is compared with reading the first crop,
+majority voting (HFP) and maximum recognizer confidence (PCW).
 
-## Run the starter
+## Setup
 
-Use [uv](https://docs.astral.sh/uv/getting-started/installation/) from the
-repo root. The project selects Python 3.12 and has no runtime dependencies.
-
-```sh
-uv sync --locked
-uv run --locked python -m yoro
+```bash
+uv sync --locked --extra ocr
 ```
 
-The demo uses synthetic tracks and a stub recognizer. The tracker test can be
-run with `uv run pytest -q tests/test_tracking.py`.
+The first OCR call downloads TRBA through `torch.hub` from `baudm/parseq`.
+If `torch.hub` cannot reach GitHub, clone the repository and point
+`YORO_PARSEQ_REPO` at the clone.
 
-## Prepare ICDAR 2015 Text in Videos
+Models in `models/`: `frozen_east_text_detection.pb` (EAST, needs OpenCV 4)
+and `DB_IC15_resnet18.onnx` (DB, OpenCV text-detection sample).
 
-Sign in to the [official Challenge 3 downloads](https://rrc.cvc.uab.es/?ch=3&com=downloads)
-and download the ZIPs containing the MP4 clips and matching XML annotations.
-The same ZIP can contain both file types. Run the script once per labeled split.
+## Data
 
-```sh
-uv run --locked python scripts/prepare_icdar_video.py --split train \
-    /path/to/train-videos.zip /path/to/train-annotations.zip
+Put the ICDAR 2015 Challenge 3 training ZIP (MP4 + `_GT.xml`) somewhere and run
+
+```bash
+uv run python scripts/prepare_icdar_video.py --split train ch3_train.zip
 ```
 
-Use `--split test` with the labeled test ZIPs if available. If you need
-to hold out videos from the training data, record those IDs separately.
-The split argument names the output folder, so keep archives from different
-splits in separate invocations.
+This writes `data/icdar2015-video/train/{videos,annotations,manifest.json}`.
 
-The script matches video IDs in filenames such as `Video_10_1_1.mp4`
-and `Video_10_1_1_GT.xml`. It writes normalized filenames in
-`data/icdar2015-video/<split>/videos/` and `annotations/`, and records
-the source ZIP names, SHA-256 hashes, and video IDs in `manifest.json`.
-Keep the manifest or its details with the experiment results. The script
-refuses to overwrite a prepared split. For help, pass `--help`.
+## Annotated-track experiment (minimum goal)
 
-## Experiment
+```bash
+export YORO_PARSEQ_REPO=...   # optional
+# 1. Hold out the last 5 videos (sorted IDs) and run the baselines
+uv run python scripts/run_baselines.py --held-out 5 --cache-ocr
+# 2. Teacher targets on the 20 training videos (TRBA decoder features)
+uv run python scripts/generate_teacher_targets.py
+# 3. Train the student (L1 loss, YORO eq. 7)
+uv run python scripts/train_student.py --epochs 10
+# 4. Evaluate all policies on the held-out videos
+uv run python scripts/run_baselines.py --student-checkpoint checkpoints/student.pt --cache-ocr
+```
 
-1. Split by video. Rectify the annotated quadrilaterals into word crops,
-   group them by track ID, and keep reference transcripts separate.
-2. Run first-crop OCR and OCR on every crop with majority voting.
-3. Implement YORO's teacher targets and train a student crop scorer.
-   On held-out tracks, score crops before OCR and recognize only the
-   selected crop. Compare exact word accuracy and mean OCR calls per
-   track. Include crop scoring when measuring runtime.
-4. For the end-to-end stretch, run EAST, extract crops from its boxes,
-   and link those crops into tracks. Feed the tracks to the same policies
-   and use the paper's evaluation protocol for any direct comparison.
+`run_baselines.py` reports word accuracy (RCR), QSHR and OCR calls per track
+on all held-out tracks, on the paper's test subset (tracks with at least two
+quality labels) and on its "extreme" subset (at most 40% HIGH crops).
 
-The starter evaluator compares words after normalizing case and whitespace.
-Majority voting ignores blank readings and breaks ties using the earliest
-reading. Report which text normalization is used with the results.
+## Detected boxes and predicted tracks (stretch goal)
 
-## Layout and references
+```bash
+# Detect + track one held-out video (sources: db-onnx, east, gt-boxes, gt-tracks)
+uv run python scripts/run_video_tracks.py --source db-onnx \
+    --video data/icdar2015-video/train/videos/video_51_7_4.mp4 \
+    --annotations data/icdar2015-video/train/annotations/video_51_7_4.xml \
+    --output runs/db-onnx/video_51_7_4
+# Selector vs voting on those detections, grouped by annotated identity
+uv run python scripts/compare_tracks.py --tracks runs/db-onnx --output runs/db_annot.json --annotated-ids --batched
+# ... or by the predicted tracks
+uv run python scripts/compare_tracks.py --tracks runs/db-onnx --output runs/db_pred.json --batched
+```
 
-- [Team checklist](CHECKLIST.md)
-- `src/yoro/types.py` defines the shared records and callable interfaces.
-  Coordinates refer to the source frame and crop images are encoded bytes.
-- `src/yoro/baselines.py` and `src/yoro/evaluation.py` implement the
-  starter experiment. The detection, tracking, recognition, dataset, and
-  quality modules have TODOs for the team.
-- [YORO paper](https://arxiv.org/html/1903.03299) and
-  [official implementation](https://github.com/hikopensource/DAVAR-Lab-OCR/tree/main/demo/videotext/yoro).
-  Sections 3.2 and 3.3 describe the detector and text recommender. Section 5.3
-  describes the baselines. The official implementation documents separate
-  training steps for recognition, tracking, and quality scoring.
-- [ICDAR Text in Videos](https://rrc.cvc.uab.es/?ch=3) and
-  [DSText V2](https://zenodo.org/records/10010840), the fallback dataset if
-  ICDAR access is delayed.
-- [GoMatching++](https://github.com/Hxyz-123/GoMatching) reuses an image text
-  spotter and matches text across nearby and earlier frames.
-- [TraRA](https://github.com/trid2912/TraRA) combines evidence from several
-  crops in a text track.
+Analysis used in the report (all read `checkpoints/student.pt` and the saved split):
+
+```bash
+uv run python analysis/selection_analysis.py      # per-crop readings, scores, heuristics -> results/selection_analysis.json
+uv run python analysis/summarize_selection.py     # policy accuracies, oracle, correlations
+uv run python analysis/end_to_end.py --tracks runs/db-onnx --output results/e2e_db_overlap.json   # YORO PRE_s/REC_s/F
+uv run python analysis/end_to_end.py --tracks runs/db-onnx --tracker appearance --output results/e2e_db_appearance.json
+uv run python analysis/demo_video.py --video video_51_7_4 --tracks runs/db-onnx --output demo.mp4
+```
+
+`--source dbnet` and `--source ppocr` run the MMOCR DBNet checkpoint and the
+IREE-compiled PP-OCRv6 detector used in the team's GPU runs; they need those
+weights, which are not in this repository.
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `src/yoro/dataset.py` | ICDAR XML parsing, rectified crops, references, video splits |
+| `src/yoro/crops.py` | corner ordering and crop helpers |
+| `src/yoro/recognition.py` | TRBA / PARSeq OCR, decoder features for the teacher |
+| `src/yoro/teacher.py` | YORO teacher template and cosine targets (eqs. 5-6) |
+| `src/yoro/student.py` | student CNN |
+| `src/yoro/quality.py` | recognize-once policy |
+| `src/yoro/baselines.py` | first crop, majority vote (HFP), max confidence (PCW) |
+| `src/yoro/evaluation.py` | RCR, QSHR, paper subsets |
+| `src/yoro/east_baseline.py`, `db_onnx.py`, `report_detectors.py` | detectors |
+| `src/yoro/overlap.py`, `tracking.py` | IoU tracker; appearance + Hungarian tracker |
+| `src/yoro/track_evaluation.py` | whole-track matching and word recall |
+| `src/yoro/spotting_eval.py` | YORO's sequence-level PRE_s / REC_s / F (eqs. 13-14) |
+| `analysis/` | scripts behind the report's tables and figures |
+| `outputs/` | animated examples, final report, demo videos, result files |
+
+Run the tests with `uv run python -m pytest tests`.

@@ -48,6 +48,8 @@ def main():
     parser.add_argument("--epochs", type=int, default=10)
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--loss", choices=("l1", "mse"), default="l1",
+                        help="l1 is YORO eq. 7 (mean absolute error); mse was the earlier default")
     args = parser.parse_args()
     if min(args.epochs, args.batch_size) < 1:
         parser.error("Epochs and batch size must be positive")
@@ -60,22 +62,26 @@ def main():
     optimizer = torch.optim.Adam(model.parameters(), lr=0.001)
     batches = DataLoader(examples, batch_size=args.batch_size, shuffle=True,
                          collate_fn=collate_examples)
-    print(f"Training on {len(examples)} labeled crops using {device}")
+    loss_fn = torch.nn.functional.l1_loss if args.loss == "l1" else torch.nn.functional.mse_loss
+    print(f"Training on {len(examples)} labeled crops using {device} ({args.loss} loss)")
     for epoch in range(args.epochs):
         total_error = 0.0
         for images, targets in batches:
             optimizer.zero_grad()
             predictions = model(images.to(device))
-            loss = torch.nn.functional.mse_loss(predictions, targets.to(device))
+            loss = loss_fn(predictions, targets.to(device))
             loss.backward()
             optimizer.step()
             total_error += loss.item() * len(targets)
-        print(f"Epoch {epoch + 1}: training MSE {total_error / len(examples):.6f}")
+        print(f"Epoch {epoch + 1}: training {args.loss.upper()} {total_error / len(examples):.6f}")
 
     args.checkpoint.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=args.checkpoint.parent) as directory:
         path = Path(directory) / "student.pt"
-        torch.save({"weights": model.state_dict(), "split": split}, path)
+        torch.save({"weights": model.state_dict(), "split": split,
+                    "training": {"examples": len(examples), "epochs": args.epochs,
+                                 "batch_size": args.batch_size, "loss": args.loss,
+                                 "seed": args.seed}}, path)
         path.replace(args.checkpoint)
     print(f"Saved {args.checkpoint}")
 

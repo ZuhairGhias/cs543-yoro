@@ -72,8 +72,12 @@ def _decode(model, logits: torch.Tensor) -> list[OCRResult]:
     results = []
     for label, probs in zip(labels, char_probs):
         # Sequence confidence = product of per-token probabilities (incl. EOS).
-        confidence = float(math.prod(probs.tolist())) if len(probs) else 0.0
-        results.append(OCRResult(text=label, confidence=confidence))
+        values = probs.tolist()
+        confidence = float(math.prod(values)) if values else 0.0
+        # Mean probability of the characters, without the end token (PCW).
+        chars = values[: len(label)]
+        char_mean = float(sum(chars) / len(chars)) if chars else None
+        results.append(OCRResult(text=label, confidence=confidence, char_mean=char_mean))
     return results
 
 

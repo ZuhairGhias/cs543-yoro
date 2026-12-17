@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 Point = tuple[float, float]
 Quadrilateral = tuple[Point, Point, Point, Point]
@@ -30,13 +30,17 @@ class TextTrack:
 @dataclass(frozen=True)
 class OCRResult:
     text: str
-    confidence: float | None = None
+    confidence: float | None = None  # product of token probabilities
+    char_mean: float | None = None  # mean character probability (PCW)
 
 
 @dataclass(frozen=True)
 class TrackPrediction:
     text: str | None
     ocr_calls: int
+    # The crop whose reading became ``text`` (used for QSHR). Excluded from
+    # equality so predictions compare by text and cost.
+    selected: "WordCrop | None" = field(default=None, compare=False)
 
 
 Recognizer = Callable[[WordCrop], OCRResult]

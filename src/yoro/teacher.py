@@ -8,13 +8,13 @@ def build_teacher_template(reference: str,readings: Sequence[tuple[str, np.ndarr
     expected_text = normalize_text(reference)
     correct_features = [
         features
-        for text, features in readings 
+        for text, features in readings
         if features.size and normalize_text(text) == expected_text
     ]
 
     if not correct_features:
         return None
-    
+
     max_steps = max(features.shape[0] for features in correct_features)
     padded_features = [
         np.pad(features, ((0, max_steps - features.shape[0]), (0, 0)))
@@ -24,14 +24,14 @@ def build_teacher_template(reference: str,readings: Sequence[tuple[str, np.ndarr
 
 def build_teacher_targets(reference: str, readings: Sequence[tuple[str, np.ndarray]]) -> list[float | None]:
     template = build_teacher_template(reference, readings)
-    
+
     if template is None:
         return [None] * len(readings)
-    
+
     template_norm = np.linalg.norm(template)
     if template_norm == 0:
         return [None] * len(readings)
-    
+
     targets = []
     for _, features in readings:
         feature_norm = np.linalg.norm(features)
@@ -44,6 +44,3 @@ def build_teacher_targets(reference: str, readings: Sequence[tuple[str, np.ndarr
         targets.append(float(dot_product / (template_norm * feature_norm)))
 
     return targets
-    
-
-    

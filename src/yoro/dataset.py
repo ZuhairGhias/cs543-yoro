@@ -87,11 +87,14 @@ def rectify_crop(
 ) -> np.ndarray | None:
     """Warp an annotated quadrilateral into an upright word image.
 
-    Corners are used in annotation order (top-left, top-right, bottom-right,
-    bottom-left for ICDAR). The crop keeps its aspect ratio at a fixed height.
-    Returns None for degenerate boxes.
+    Corners are first put in clockwise order from the top-left
+    (``crops.order_quad``): many ICDAR boxes are annotated counter-clockwise,
+    which would otherwise mirror the word. The crop keeps its aspect ratio at
+    a fixed height. Returns None for degenerate boxes.
     """
-    src = np.asarray(corners, dtype=np.float32)
+    from .crops import order_quad
+
+    src = np.asarray(order_quad(corners), dtype=np.float32)
     box_w = max(np.linalg.norm(src[1] - src[0]), np.linalg.norm(src[2] - src[3]))
     box_h = max(np.linalg.norm(src[3] - src[0]), np.linalg.norm(src[2] - src[1]))
     if box_w < 2 or box_h < 2:

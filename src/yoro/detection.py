@@ -26,7 +26,9 @@ LONG_SIDE = 640  # EAST needs input sizes that are multiples of 32
 def _model(path: str) -> "cv2.dnn_TextDetectionModel_EAST":
     if not Path(path).is_file():
         raise FileNotFoundError(f"EAST weights not found at {path}. Set {MODEL_ENV}.")
-    model = cv2.dnn.TextDetectionModel_EAST(path)
+    if Path(path).suffix.lower() == ".pb" and int(cv2.__version__.split(".")[0]) >= 5:
+        raise RuntimeError("OpenCV 5 requires ONNX EAST weights. Set YORO_EAST_MODEL to the ONNX file.")
+    model = cv2.dnn_TextDetectionModel_EAST(path)
     model.setConfidenceThreshold(CONF_THRESHOLD)
     model.setNMSThreshold(NMS_THRESHOLD)
     return model
@@ -49,6 +51,10 @@ def detect_boxes(image: np.ndarray, frame_index: int) -> tuple[TextBox, ...]:
     path = Path(configured).expanduser() if configured else PROJECT_MODEL
     if not path.is_absolute():
         path = Path(__file__).resolve().parents[2] / path
+    if path.suffix.lower() == ".onnx":
+        # The OpenCV ONNX export has fixed 320x320 input dimensions.
+        from .east_baseline import _load_detector
+        return _load_detector(path).detect(image, frame_index)
     model = _model(str(path))
     h, w = image.shape[:2]
     model.setInputParams(1.0, _input_size(w, h), MEAN, True)

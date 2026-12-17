@@ -4,10 +4,23 @@ version = "0.1.0"
 description = "CS 543 experiments on selecting video text crops for recognition"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = [
+dependencies = []
+
+[project.optional-dependencies]
+# Real ICDAR data and pretrained OCR. Install with: uv sync --extra ocr
+ocr = [
     "numpy",
+    # OpenCV 5 dropped the TensorFlow importer that loads the EAST .pb graph.
     "opencv-python>=4.8,<5",
+    "pillow",
     "scipy",
+    "pyclipper",
+    "torch>=2.0",
+    "torchvision>=0.15",
+    "timm>=0.6.5",
+    "pytorch-lightning>=2.0",
+    "nltk>=3.7",
+    "pyyaml>=6.0",
 ]
 
 [build-system]
@@ -16,8 +29,3 @@ build-backend = "uv_build"
 
 [tool.uv.build-backend]
 module-name = "yoro"
-
-[dependency-groups]
-dev = [
-    "pytest>=9.2.0",
-]
